@@ -6,14 +6,45 @@
 
   const CHAPTERS = window.TRIET_TOPICS.chapters;
   const TOPICS = window.TRIET_TOPICS.topics;
-  const QUESTIONS = (window.TRIET_QUESTIONS || []).slice().sort((a, b) => a.id - b.id);
+  const ALL_QUESTIONS = (window.TRIET_QUESTIONS || []).slice().sort((a, b) => a.id - b.id);
 
   const TOPIC_MAP = {};
   TOPICS.forEach(t => { TOPIC_MAP[t.id] = t; });
   const CHAPTER_MAP = {};
   CHAPTERS.forEach(c => { CHAPTER_MAP[c.id] = c; });
   const Q_MAP = {};
-  QUESTIONS.forEach(q => { Q_MAP[q.id] = q; });
+  ALL_QUESTIONS.forEach(q => { Q_MAP[q.id] = q; });
+
+  // Build consolidated/merged view (non-destructive: keeps ALL original questions intact)
+  const MERGE_GROUPS = window.TRIET_MERGE_GROUPS || [];
+  const MERGED_TO_REP = {};     // { [dupId]: repId }
+  const GROUP_MEMBERS = {};     // { [repId]: [repId, ...dupIds] }
+  const SKIP_IDS = new Set();
+  MERGE_GROUPS.forEach(grp => {
+    const valid = grp.filter(id => Q_MAP[id]);
+    if (valid.length < 2) return;
+    const repId = valid[0];
+    GROUP_MEMBERS[repId] = valid;
+    MERGED_TO_REP[repId] = repId;
+    for (let i = 1; i < valid.length; i++) {
+      MERGED_TO_REP[valid[i]] = repId;
+      SKIP_IDS.add(valid[i]);
+    }
+  });
+  const MERGED_QUESTIONS = ALL_QUESTIONS.filter(q => !SKIP_IDS.has(q.id));
+
+  function activeBank() {
+    return quizConfig.mergeDupes ? MERGED_QUESTIONS : ALL_QUESTIONS;
+  }
+
+  function getGroupMembers(qId) {
+    const repId = MERGED_TO_REP[qId] || qId;
+    return GROUP_MEMBERS[repId] || [qId];
+  }
+
+  function getMergedCountText() {
+    return `${MERGED_QUESTIONS.length} / ${ALL_QUESTIONS.length}`;
+  }
 
   // ---------- Persistent State ----------
   function defaultState() {
@@ -62,7 +93,8 @@
     mode: 'instant',
     shuffleQ: true,
     shuffleOpt: true,
-    preferStandard: true
+    preferStandard: true,
+    mergeDupes: true
   };
   let activeQuiz = null; // { title, mode, items, currentIndex, startTime, elapsed, timerId, finished }
   let resultFilter = 'wrong';
@@ -156,58 +188,66 @@
       studyQuery = '';
       $('#studySearch').value = '';
       $('#btnClearSearch').hidden = true;
-      $$('#studyFilters .pill').forEach(p => p.classList.toggle('active', p.dataset.filter === 'all'));
+      $$('#studyFilters .pill[data-filter]').forEach(p => p.classList.toggle('active', p.dataset.filter === 'all'));
       renderStudyBody();
     }
 
     switchView('study');
 
     requestAnimationFrame(() => {
-      const target = questionId
-        ? document.getElementById(`study-q-${questionId}`)
+      const targetId = questionId && quizConfig.mergeDupes && MERGED_TO_REP[questionId]
+        ? MERGED_TO_REP[questionId]
+        : questionId;
+      const target = targetId
+        ? document.getElementById(`study-q-${targetId}`)
         : document.getElementById(`topic-${topicId}`);
       if (!target) return;
 
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      if (questionId) {
+      if (targetId) {
         target.classList.remove('flash-highlight');
         void target.offsetWidth; // trigger reflow
         target.classList.add('flash-highlight');
-        showToast(`Đã mở đúng vị trí: Câu ${questionId} trong Phần ôn tập`);
+        showToast(targetId !== questionId
+          ? `Câu ${questionId} đã được gộp vào Câu ${targetId} — đã mở đúng vị trí!`
+          : `Đã mở đúng vị trí: Câu ${targetId} trong Phần ôn tập`);
         setTimeout(() => target.classList.remove('flash-highlight'), 2600);
       }
       // Highlight matching TOC entry
-      const tid = questionId && Q_MAP[questionId] ? Q_MAP[questionId].t : topicId;
+      const tid = targetId && Q_MAP[targetId] ? Q_MAP[targetId].t : topicId;
       $$('.toc-topic-btn').forEach(b => b.classList.toggle('active', b.dataset.topic === tid));
     });
   }
 
   // ==================== PART 1: STUDY HUB ====================
   function updateStudyProgress() {
-    const total = QUESTIONS.length;
-    const masteredCount = QUESTIONS.filter(q => state.mastered[q.id]).length;
+    const bank = activeBank();
+    const total = bank.length;
+    const masteredCount = bank.filter(q => state.mastered[q.id]).length;
     const pct = total ? Math.round((masteredCount / total) * 100) : 0;
     $('#studyProgressText').textContent = `${masteredCount} / ${total} câu (${pct}%)`;
     $('#studyProgressBar').style.width = `${pct}%`;
 
     const wrongCount = Object.keys(state.wrongBank).filter(id => state.wrongBank[id] > 0 && Q_MAP[id]).length;
-    const noteCount = QUESTIONS.filter(q => q.note).length;
-    const bmCount = QUESTIONS.filter(q => state.bookmarks[q.id]).length;
+    const noteCount = bank.filter(q => q.note).length;
+    const bmCount = bank.filter(q => state.bookmarks[q.id]).length;
+    const saved = ALL_QUESTIONS.length - MERGED_QUESTIONS.length;
 
     $('#heroStats').innerHTML = `
-      <span class="stat-chip"><strong>${QUESTIONS.length}</strong> câu hỏi đầy đủ</span>
+      <span class="stat-chip"><strong>${total}</strong> câu ${quizConfig.mergeDupes ? `trọng tâm (đã gộp ${saved} câu trùng)` : 'gốc PDF'}</span>
       <span class="stat-chip"><strong>${TOPICS.length}</strong> chuyên đề</span>
-      <span class="stat-chip"><strong>${noteCount}</strong> lưu ý sửa lỗi đề gốc</span>
+      <span class="stat-chip"><strong>${noteCount}</strong> lưu ý đề gốc</span>
       <span class="stat-chip"><strong>${wrongCount}</strong> câu hay sai</span>
       <span class="stat-chip"><strong>${bmCount}</strong> câu đánh dấu</span>
     `;
   }
 
   function renderTOC() {
+    const bank = activeBank();
     const html = CHAPTERS.map(ch => {
       const chTopics = TOPICS.filter(t => t.chapter === ch.id);
       const topicButtons = chTopics.map(t => {
-        const qs = QUESTIONS.filter(q => q.t === t.id);
+        const qs = bank.filter(q => q.t === t.id);
         const wrongInTopic = qs.filter(q => state.wrongBank[q.id] > 0).length;
         return `
           <button class="toc-topic-btn" type="button" data-topic="${t.id}">
@@ -222,7 +262,7 @@
         <div class="toc-chapter">
           <button class="toc-chapter-btn" type="button" data-chapter="${ch.id}">
             <span>${esc(ch.shortTitle)}</span>
-            <span>${QUESTIONS.filter(q => TOPIC_MAP[q.t].chapter === ch.id).length}</span>
+            <span>${bank.filter(q => TOPIC_MAP[q.t].chapter === ch.id).length}</span>
           </button>
           <div class="toc-topic-list">${topicButtons}</div>
         </div>
@@ -265,21 +305,25 @@
     if (studyQuery) {
       const qLow = studyQuery.toLowerCase().trim();
       const numMatch = qLow.replace(/^câu\s*/i, '');
-      if (/^\d+$/.test(numMatch) && String(q.id) === numMatch) return true;
-      const hay = `${q.id} ${q.q} ${q.a} ${q.pdfA || ''} ${q.tag || ''} ${q.why || ''} ${q.note || ''}`.toLowerCase();
-      return hay.includes(qLow);
+      const members = quizConfig.mergeDupes ? getGroupMembers(q.id).map(id => Q_MAP[id]).filter(Boolean) : [q];
+      if (/^\d+$/.test(numMatch) && members.some(m => String(m.id) === numMatch)) return true;
+      return members.some(m => {
+        const hay = `${m.id} ${m.q} ${m.a} ${m.pdfA || ''} ${m.tag || ''} ${m.why || ''} ${m.note || ''}`.toLowerCase();
+        return hay.includes(qLow);
+      });
     }
     return true;
   }
 
   function renderStudyBody() {
+    const bank = activeBank();
     const isFiltered = studyFilter !== 'all' || !!studyQuery;
     let totalShown = 0;
 
     const chaptersHtml = CHAPTERS.map(ch => {
       const chTopics = TOPICS.filter(t => t.chapter === ch.id);
       const topicsHtml = chTopics.map(t => {
-        const allTopicQs = QUESTIONS.filter(q => q.t === t.id);
+        const allTopicQs = bank.filter(q => q.t === t.id);
         const visibleQs = allTopicQs.filter(questionMatchesFilter);
         if (visibleQs.length === 0) return '';
         totalShown += visibleQs.length;
@@ -298,12 +342,25 @@
           const isM = !!state.mastered[q.id];
           const isB = !!state.bookmarks[q.id];
           const wCount = state.wrongBank[q.id] || 0;
+          const dupIds = quizConfig.mergeDupes && GROUP_MEMBERS[q.id] ? GROUP_MEMBERS[q.id].slice(1) : [];
+          const altsHtml = dupIds.length ? `
+            <details class="merged-alts">
+              <summary>Xem ${dupIds.length} cách hỏi tương tự đã gộp (Câu ${dupIds.join(', ')})</summary>
+              <ul class="merged-alt-list">
+                ${dupIds.map(did => {
+                  const dq = Q_MAP[did];
+                  return `<li><strong>Câu ${dq.id}:</strong> ${highlightMatch(dq.q, studyQuery)}<br/><span style="color:var(--ok);">→ ${highlightMatch(dq.a, studyQuery)}</span>${dq.note ? `<br/><span style="color:var(--warn);"><em>Lưu ý:</em> ${esc(dq.note)}</span>` : ''}</li>`;
+                }).join('')}
+              </ul>
+            </details>
+          ` : '';
           return `
             <article class="q-item ${isM ? 'mastered' : ''}" id="study-q-${q.id}">
               <div class="q-item-top">
                 <div style="flex:1; min-width:0;">
                   <div class="q-num-wrap">
                     <span class="q-num">Câu ${q.id}</span>
+                    ${dupIds.length ? `<span class="q-badge-merge">Gộp ${dupIds.length + 1} câu</span>` : ''}
                     ${q.tag ? `<span style="font-size:12px;color:var(--text-muted);font-weight:600;">${esc(q.tag)}</span>` : ''}
                     ${wCount > 0 ? `<span class="q-badge-wrong">Sai ${wCount} lần</span>` : ''}
                     ${q.note ? `<span class="q-badge-note">Lưu ý đề gốc</span>` : ''}
@@ -311,6 +368,7 @@
                   <p class="q-text">${highlightMatch(q.q, studyQuery)}</p>
                   <div class="q-answer"><strong>Đáp án:</strong> ${highlightMatch(q.a, studyQuery)}</div>
                   ${q.note ? `<div class="q-note"><strong>Ghi chú đối chiếu PDF:</strong> ${highlightMatch(q.note, studyQuery)}</div>` : ''}
+                  ${altsHtml}
                 </div>
                 <div class="q-actions">
                   <button class="mini-toggle ${isM ? 'active-master' : ''}" type="button" data-action="master" data-qid="${q.id}" title="Đánh dấu đã nắm">
@@ -371,7 +429,7 @@
     if (isFiltered) {
       info.hidden = false;
       info.innerHTML = `
-        <span>Đang hiển thị <strong>${totalShown}</strong> / ${QUESTIONS.length} câu phù hợp${studyQuery ? ` với từ khóa “${esc(studyQuery)}”` : ''}.</span>
+        <span>Đang hiển thị <strong>${totalShown}</strong> / ${bank.length} câu phù hợp${studyQuery ? ` với từ khóa “${esc(studyQuery)}”` : ''}.</span>
         <button class="link-btn" type="button" id="btnResetFilters">Xóa bộ lọc</button>
       `;
       $('#btnResetFilters').addEventListener('click', () => {
@@ -379,7 +437,7 @@
         studyQuery = '';
         $('#studySearch').value = '';
         $('#btnClearSearch').hidden = true;
-        $$('#studyFilters .pill').forEach(p => p.classList.toggle('active', p.dataset.filter === 'all'));
+        $$('#studyFilters .pill[data-filter]').forEach(p => p.classList.toggle('active', p.dataset.filter === 'all'));
         renderStudyBody();
       });
     } else {
@@ -441,39 +499,48 @@
 
   // ==================== PART 2: QUIZ SETUP ====================
   function populateTopicSelect() {
+    const bank = activeBank();
     const sel = $('#topicSelect');
+    const current = sel.value;
     const opts = ['<option value="">-- Dùng phạm vi đã chọn ở trên --</option>'];
     CHAPTERS.forEach(ch => {
       opts.push(`<optgroup label="${esc(ch.shortTitle)}">`);
       TOPICS.filter(t => t.chapter === ch.id).forEach(t => {
-        const cnt = QUESTIONS.filter(q => q.t === t.id).length;
+        const cnt = bank.filter(q => q.t === t.id).length;
         opts.push(`<option value="${t.id}">${esc(t.code)}: ${esc(t.title)} (${cnt} câu)</option>`);
       });
       opts.push('</optgroup>');
     });
     sel.innerHTML = opts.join('');
+    sel.value = current;
   }
 
   function getPoolForConfig() {
+    const bank = activeBank();
     if (quizConfig.topicId) {
-      return QUESTIONS.filter(q => q.t === quizConfig.topicId);
+      return bank.filter(q => q.t === quizConfig.topicId);
     }
     switch (quizConfig.scope) {
-      case 'ch1': return QUESTIONS.filter(q => TOPIC_MAP[q.t].chapter === 'ch1');
-      case 'ch2': return QUESTIONS.filter(q => TOPIC_MAP[q.t].chapter === 'ch2');
-      case 'ch3': return QUESTIONS.filter(q => TOPIC_MAP[q.t].chapter === 'ch3');
-      case 'wrong': return QUESTIONS.filter(q => state.wrongBank[q.id] > 0);
-      case 'bookmarked': return QUESTIONS.filter(q => !!state.bookmarks[q.id]);
-      default: return QUESTIONS.slice();
+      case 'ch1': return bank.filter(q => TOPIC_MAP[q.t].chapter === 'ch1');
+      case 'ch2': return bank.filter(q => TOPIC_MAP[q.t].chapter === 'ch2');
+      case 'ch3': return bank.filter(q => TOPIC_MAP[q.t].chapter === 'ch3');
+      case 'wrong': return ALL_QUESTIONS.filter(q => state.wrongBank[q.id] > 0);
+      case 'bookmarked': return bank.filter(q => !!state.bookmarks[q.id]);
+      default: return bank.slice();
     }
   }
 
   function refreshQuizSetup() {
-    const wrongCnt = QUESTIONS.filter(q => state.wrongBank[q.id] > 0).length;
-    const bmCnt = QUESTIONS.filter(q => !!state.bookmarks[q.id]).length;
-    $('#scopeCountAll').textContent = `${QUESTIONS.length} câu hỏi`;
+    const bank = activeBank();
+    const wrongCnt = ALL_QUESTIONS.filter(q => state.wrongBank[q.id] > 0).length;
+    const bmCnt = bank.filter(q => !!state.bookmarks[q.id]).length;
+    $('#scopeCountAll').textContent = quizConfig.mergeDupes
+      ? `${MERGED_QUESTIONS.length} câu trọng tâm (gộp từ ${ALL_QUESTIONS.length})`
+      : `${ALL_QUESTIONS.length} câu gốc`;
     $('#scopeCountWrong').textContent = `${wrongCnt} câu đang lưu`;
     $('#scopeCountBookmark').textContent = `${bmCnt} câu`;
+    populateTopicSelect();
+    $('#chkMergeDupes').checked = quizConfig.mergeDupes;
 
     $$('#scopeGrid .scope-card').forEach(c => c.classList.toggle('active', !quizConfig.topicId && c.dataset.scope === quizConfig.scope));
     $('#topicSelect').value = quizConfig.topicId;
@@ -557,7 +624,7 @@
 
     const items = selected.map(q => ({
       q,
-      options: window.QUIZ_ENGINE.buildOptions(q, QUESTIONS, {
+      options: window.QUIZ_ENGINE.buildOptions(q, ALL_QUESTIONS, {
         shuffleOptions: quizConfig.shuffleOpt,
         preferStandard: quizConfig.preferStandard
       }),
@@ -759,14 +826,15 @@
 
     let diagHtml = '';
     if (isRevealed) {
-      const diag = window.QUIZ_ENGINE.analyzeAnswer(q, item.options, item.selectedIndex, QUESTIONS);
+      const diag = window.QUIZ_ENGINE.analyzeAnswer(q, item.options, item.selectedIndex, ALL_QUESTIONS);
       diagHtml = renderDiagnosticHTML(diag, q);
     }
 
+    const dupIds = quizConfig.mergeDupes && GROUP_MEMBERS[q.id] ? GROUP_MEMBERS[q.id].slice(1) : [];
     const card = $('#activeQuestionCard');
     card.innerHTML = `
       <div class="quiz-card-meta">
-        <span class="quiz-breadcrumb">${esc(chapter.code)} · ${esc(topic.code)} · Câu gốc số <strong>${q.id}</strong></span>
+        <span class="quiz-breadcrumb">${esc(chapter.code)} · ${esc(topic.code)} · Câu gốc số <strong>${q.id}</strong>${dupIds.length ? ` <span class="q-badge-merge" title="Gộp chung ý với các câu: ${dupIds.join(', ')}">Gộp +${dupIds.length}</span>` : ''}</span>
         <button class="mini-toggle ${isBm ? 'active-star' : ''}" type="button" id="btnQuizBookmark">
           ${isBm ? '★ Đã đánh dấu' : '☆ Đánh dấu'}
         </button>
@@ -910,7 +978,7 @@
     });
 
     const reviewCardsHtml = filteredItems.map(({ item, idx }) => {
-      const diag = window.QUIZ_ENGINE.analyzeAnswer(item.q, item.options, item.selectedIndex, QUESTIONS);
+      const diag = window.QUIZ_ENGINE.analyzeAnswer(item.q, item.options, item.selectedIndex, ALL_QUESTIONS);
       const cls = diag.isCorrect ? 'is-correct' : diag.isUnanswered ? 'is-unanswered' : 'is-wrong';
       return `
         <div class="review-item-card ${cls}">
@@ -1003,14 +1071,15 @@
 
   // ==================== STATS MODAL ====================
   function openStatsModal() {
-    const masteredCnt = QUESTIONS.filter(q => state.mastered[q.id]).length;
-    const wrongCnt = QUESTIONS.filter(q => state.wrongBank[q.id] > 0).length;
+    const bank = activeBank();
+    const masteredCnt = bank.filter(q => state.mastered[q.id]).length;
+    const wrongCnt = ALL_QUESTIONS.filter(q => state.wrongBank[q.id] > 0).length;
     const acc = state.stats.answered ? Math.round((state.stats.correct / state.stats.answered) * 100) : 0;
 
     const chRows = CHAPTERS.map(ch => {
-      const qs = QUESTIONS.filter(q => TOPIC_MAP[q.t].chapter === ch.id);
+      const qs = bank.filter(q => TOPIC_MAP[q.t].chapter === ch.id);
       const m = qs.filter(q => state.mastered[q.id]).length;
-      const p = Math.round((m / qs.length) * 100);
+      const p = qs.length ? Math.round((m / qs.length) * 100) : 0;
       return `
         <div style="margin-bottom:12px;">
           <div style="display:flex;justify-content:space-between;font-size:13.5px;margin-bottom:5px;">
@@ -1024,7 +1093,7 @@
 
     $('#statsModalBody').innerHTML = `
       <div class="stats-grid">
-        <div class="stat-tile"><strong>${masteredCnt}/${QUESTIONS.length}</strong><span>Câu đã nắm</span></div>
+        <div class="stat-tile"><strong>${masteredCnt}/${bank.length}</strong><span>Câu đã nắm (${quizConfig.mergeDupes ? 'đã gộp' : 'gốc'})</span></div>
         <div class="stat-tile"><strong>${acc}%</strong><span>Độ chính xác trắc nghiệm</span></div>
         <div class="stat-tile"><strong style="color:var(--bad)">${wrongCnt}</strong><span>Câu sai đang lưu</span></div>
       </div>
@@ -1075,12 +1144,31 @@
       renderStudyBody();
     });
 
-    $$('#studyFilters .pill').forEach(pill => {
+    $$('#studyFilters .pill[data-filter]').forEach(pill => {
       pill.addEventListener('click', () => {
         studyFilter = pill.dataset.filter;
-        $$('#studyFilters .pill').forEach(p => p.classList.toggle('active', p === pill));
+        $$('#studyFilters .pill[data-filter]').forEach(p => p.classList.toggle('active', p === pill));
         renderStudyBody();
       });
+    });
+
+    const syncMergeUI = () => {
+      const btn = $('#btnToggleMerge');
+      btn.classList.toggle('active', quizConfig.mergeDupes);
+      btn.textContent = quizConfig.mergeDupes
+        ? `⇄ Đang gộp (${MERGED_QUESTIONS.length} câu)`
+        : `⇄ Đầy đủ (${ALL_QUESTIONS.length} gốc)`;
+      $('#chkMergeDupes').checked = quizConfig.mergeDupes;
+    };
+
+    $('#btnToggleMerge').addEventListener('click', () => {
+      quizConfig.mergeDupes = !quizConfig.mergeDupes;
+      syncMergeUI();
+      renderStudyBody();
+      refreshQuizSetup();
+      showToast(quizConfig.mergeDupes
+        ? `Đã gộp câu trùng: ${ALL_QUESTIONS.length} → ${MERGED_QUESTIONS.length} câu trọng tâm`
+        : `Đang hiển thị đầy đủ ${ALL_QUESTIONS.length} câu gốc PDF`);
     });
 
     // Quiz setup controls
@@ -1114,6 +1202,13 @@
     $('#chkShuffleQ').addEventListener('change', e => { quizConfig.shuffleQ = e.target.checked; });
     $('#chkShuffleOpt').addEventListener('change', e => { quizConfig.shuffleOpt = e.target.checked; });
     $('#chkPreferStandard').addEventListener('change', e => { quizConfig.preferStandard = e.target.checked; });
+    $('#chkMergeDupes').addEventListener('change', e => {
+      quizConfig.mergeDupes = e.target.checked;
+      syncMergeUI();
+      renderStudyBody();
+      refreshQuizSetup();
+    });
+    syncMergeUI();
 
     $('#btnStartQuiz').addEventListener('click', () => launchQuiz());
 

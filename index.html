@@ -104,6 +104,7 @@
               <button class="pill" data-filter="bookmarked" type="button">Đánh dấu</button>
               <button class="pill" data-filter="notes" type="button">Lưu ý đề gốc</button>
               <button class="pill" data-filter="unmastered" type="button">Chưa nắm</button>
+              <button class="pill active pill-merge" id="btnToggleMerge" type="button" title="Bật/tắt gộp các câu hỏi trùng tính chất để học và kiểm tra gọn hơn">⇄ Gộp câu trùng</button>
             </div>
           </div>
 
@@ -196,6 +197,10 @@
               <label class="checkbox-label">
                 <input type="checkbox" id="chkShuffleOpt" checked />
                 <span>Đảo ngẫu nhiên thứ tự đáp án A/B/C/D</span>
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="chkMergeDupes" checked />
+                <span><strong>Gộp các câu trùng tính chất</strong> (giảm từ 446 → 268 câu trọng tâm, nhẹ áp lực hơn)</span>
               </label>
               <label class="checkbox-label">
                 <input type="checkbox" id="chkPreferStandard" checked />
@@ -298,6 +303,7 @@
   <script src="data/ch2a.js"></script>
   <script src="data/ch2b.js"></script>
   <script src="data/ch3.js"></script>
+  <script src="data/merge-map.js"></script>
   <script src="data/quiz-engine.js"></script>
   <script src="app.js"></script>
 </body>

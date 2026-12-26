@@ -853,6 +853,66 @@ html[data-theme="dark"] .chapter-banner {
   border-radius: 6px;
 }
 
+.q-badge-merge {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--primary);
+  background: var(--surface-tint);
+  border: 1px solid var(--border-strong);
+  padding: 1px 7px;
+  border-radius: 6px;
+}
+
+.pill.pill-merge {
+  border-color: var(--primary);
+  color: var(--primary);
+  margin-left: auto;
+}
+
+.pill.pill-merge.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.merged-alts {
+  margin-top: 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: var(--surface-alt);
+  font-size: 12.5px;
+}
+
+.merged-alts summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-soft);
+  user-select: none;
+}
+
+.merged-alts summary:hover {
+  color: var(--primary);
+}
+
+.merged-alt-list {
+  margin: 8px 0 2px;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+
+.merged-alt-list li {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  color: var(--text-soft);
+}
+
+.merged-alt-list strong {
+  color: var(--primary);
+}
+
 .q-text {
   font-weight: 600;
   color: var(--text);
